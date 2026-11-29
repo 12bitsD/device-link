@@ -7,12 +7,24 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
 
 func prepareProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+}
+
+func processStartTime(cmd *exec.Cmd) time.Time {
+	if cmd == nil || cmd.Process == nil {
+		return time.Time{}
+	}
+	created, ok := windowsProcessCreationTime(uint32(cmd.Process.Pid))
+	if !ok {
+		return time.Time{}
+	}
+	return created
 }
 
 func killProcessTree(cmd *exec.Cmd) error {

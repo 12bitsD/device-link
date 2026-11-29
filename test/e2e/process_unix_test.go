@@ -7,10 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+	"time"
 )
 
 func prepareProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+}
+
+func processStartTime(_ *exec.Cmd) time.Time {
+	return time.Time{}
 }
 
 func killProcessTree(cmd *exec.Cmd) error {
