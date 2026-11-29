@@ -3,9 +3,12 @@
 package e2e
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
+	"testing"
 	"time"
 	"unsafe"
 
@@ -42,7 +45,7 @@ func waitProcessGroupDead(cmd *exec.Cmd, startedAt time.Time, timeout time.Durat
 	rootPID := uint32(cmd.Process.Pid)
 	deadline := time.Now().Add(timeout)
 	for {
-		alivePID, name, alive, err := windowsProcessTreeAlive(rootPID)
+		alivePID, name, alive, err := windowsProcessTreeAlive(rootPID, startedAt)
 		if err != nil {
 			return fmt.Errorf("snapshot windows process tree: %w", err)
 		}
@@ -51,14 +54,63 @@ func waitProcessGroupDead(cmd *exec.Cmd, startedAt time.Time, timeout time.Durat
 		}
 		if time.Now().After(deadline) {
 			childAt, _ := windowsProcessCreationTime(alivePID)
-			return fmt.Errorf("windows process %d (%s, created %s, parent %d started %s) still alive", alivePID, name, childAt.Format(time.RFC3339Nano), rootPID, startedAt.Format(time.RFC3339Nano))
+			return fmt.Errorf(
+				"windows process %d (%s, created %s, parent %d started %s) still alive",
+				alivePID, name, childAt.Format(time.RFC3339Nano),
+				rootPID, startedAt.Format(time.RFC3339Nano),
+			)
 		}
 		// bits:allow(E2E_SLEEP): poll briefly for windows process tree exit
 		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func windowsProcessTreeAlive(rootPID uint32) (uint32, string, bool, error) {
+func startWindowsSleeper(t *testing.T) (*exec.Cmd, time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 5")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	created, ok := windowsProcessCreationTime(uint32(cmd.Process.Pid))
+	if !ok {
+		t.Fatal("read sleeper creation time")
+	}
+	return cmd, created
+}
+
+func TestWindowsProcessTreeIgnoresChildCreatedBeforeRoot(t *testing.T) {
+	cmd, created := startWindowsSleeper(t)
+	rootPID := uint32(os.Getpid())
+	pid, name, alive, err := windowsProcessTreeAlive(rootPID, created.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alive {
+		t.Fatalf("pre-existing child %d (%s) must not be attributed to a newer root at pid %d", pid, name, rootPID)
+	}
+	_ = cmd
+}
+
+func TestWindowsProcessTreeDetectsLiveChildCreatedAfterRoot(t *testing.T) {
+	cmd, created := startWindowsSleeper(t)
+	rootPID := uint32(os.Getpid())
+	pid, _, alive, err := windowsProcessTreeAlive(rootPID, created.Add(-time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !alive || pid != uint32(cmd.Process.Pid) {
+		t.Fatalf("expected live child %d, got pid=%d alive=%v", cmd.Process.Pid, pid, alive)
+	}
+}
+
+func windowsProcessTreeAlive(rootPID uint32, _ time.Time) (uint32, string, bool, error) {
 	if windowsPIDAlive(rootPID) {
 		return rootPID, "dl.exe", true, nil
 	}
