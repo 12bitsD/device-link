@@ -22,7 +22,7 @@ func processStartTime(cmd *exec.Cmd) time.Time {
 	}
 	created, ok := windowsProcessCreationTime(uint32(cmd.Process.Pid))
 	if !ok {
-		return time.Now().UTC()
+		return time.Time{}
 	}
 	return created
 }

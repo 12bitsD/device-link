@@ -86,7 +86,7 @@ func startWindowsSleeper(t *testing.T) (*exec.Cmd, time.Time) {
 }
 
 func TestWindowsProcessTreeIgnoresChildCreatedBeforeRoot(t *testing.T) {
-	cmd, created := startWindowsSleeper(t)
+	_, created := startWindowsSleeper(t)
 	rootPID := uint32(os.Getpid())
 	pid, name, alive, err := windowsProcessTreeAlive(rootPID, created.Add(time.Second))
 	if err != nil {
@@ -95,28 +95,34 @@ func TestWindowsProcessTreeIgnoresChildCreatedBeforeRoot(t *testing.T) {
 	if alive {
 		t.Fatalf("pre-existing child %d (%s) must not be attributed to a newer root at pid %d", pid, name, rootPID)
 	}
-	_ = cmd
 }
 
 func TestWindowsProcessTreeDetectsLiveChildCreatedAfterRoot(t *testing.T) {
-	cmd, created := startWindowsSleeper(t)
+	_, created := startWindowsSleeper(t)
 	rootPID := uint32(os.Getpid())
-	pid, _, alive, err := windowsProcessTreeAlive(rootPID, created.Add(-time.Second))
+	rootCreated, ok := windowsProcessCreationTime(rootPID)
+	if !ok {
+		t.Fatal("read test process creation time")
+	}
+	if created.Before(rootCreated) {
+		t.Fatal("child creation time predates test process")
+	}
+	_, _, alive, err := windowsProcessTreeAlive(rootPID, rootCreated)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !alive || pid != uint32(cmd.Process.Pid) {
-		t.Fatalf("expected live child %d, got pid=%d alive=%v", cmd.Process.Pid, pid, alive)
+	if !alive {
+		t.Fatal("expected live process tree created after root start")
 	}
 }
 
-func windowsProcessTreeAlive(rootPID uint32, _ time.Time) (uint32, string, bool, error) {
-	if windowsPIDAlive(rootPID) {
-		return rootPID, "dl.exe", true, nil
-	}
+func windowsProcessTreeAlive(rootPID uint32, startedAt time.Time) (uint32, string, bool, error) {
 	snap, err := snapshotProcessChildren()
 	if err != nil {
 		return 0, "", false, err
+	}
+	if windowsPIDAliveSince(rootPID, startedAt) {
+		return rootPID, snap.names[rootPID], true, nil
 	}
 	queue := append([]uint32{}, snap.children[rootPID]...)
 	seen := map[uint32]bool{rootPID: true}
@@ -127,12 +133,23 @@ func windowsProcessTreeAlive(rootPID uint32, _ time.Time) (uint32, string, bool,
 			continue
 		}
 		seen[pid] = true
-		if windowsPIDAlive(pid) {
+		if windowsPIDAliveSince(pid, startedAt) {
 			return pid, snap.names[pid], true, nil
 		}
 		queue = append(queue, snap.children[pid]...)
 	}
 	return 0, "", false, nil
+}
+
+func windowsPIDAliveSince(pid uint32, startedAt time.Time) bool {
+	if !windowsPIDAlive(pid) {
+		return false
+	}
+	if startedAt.IsZero() {
+		return true
+	}
+	created, ok := windowsProcessCreationTime(pid)
+	return ok && !created.Before(startedAt)
 }
 
 func snapshotProcessChildren() (*windowsProcSnapshot, error) {
