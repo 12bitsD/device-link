@@ -1,1 +1,2 @@
-exclude = ["**/testdata/**", ".bench/**", ".ryugi/**"]
+min_version = "0.7.0"
+exclude = ["**/*.go", "**/testdata/**", ".bench/**", ".ryugi/**"]

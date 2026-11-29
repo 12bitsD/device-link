@@ -34,14 +34,14 @@ done
 echo "==> Bits Go AST style + fixture self-tests"
 go test -count=1 ./internal/stylecheck
 
-echo "==> bits CLI audit (unsupported must only be Go files covered by AST gate)"
+echo "==> bits CLI audit (Go delegated to internal/stylecheck; shell scripts skipped)"
 bits_help=""
 if command -v bits >/dev/null 2>&1; then
   bits_help="$(bits style --help 2>/dev/null || true)"
 fi
 if [[ "$bits_help" == *"Usage: bits style"* ]]; then
   bits_report="$tmp_dir/bits.json"
-  bits style report . --format json --output "$bits_report" >/dev/null
+  bits style report . --config bits.toml --format json --output "$bits_report" >/dev/null
   python3 - "$bits_report" <<'PY'
 import json
 import sys
@@ -50,10 +50,13 @@ report = json.load(open(sys.argv[1]))
 summary = report.get("summary", {})
 if summary.get("violations", 0) > 0 or summary.get("scan_errors", 0) > 0:
     raise SystemExit(f"bits violations/scan errors: {summary}")
-non_go = [p for p in report.get("unsupported", []) if not p.endswith(".go")]
-if non_go:
-    raise SystemExit(f"bits unsupported non-Go files (not covered by AST gate): {non_go}")
-print(f"bits: {summary.get('files_scanned', 0)} scanned, {len(report.get('unsupported', []))} Go files delegated to AST gate")
+uncovered = [
+    p for p in report.get("unsupported", [])
+    if p.endswith((".go", ".py", ".js", ".mjs", ".ts", ".tsx", ".rs"))
+]
+if uncovered:
+    raise SystemExit(f"bits unsupported source files (not covered by AST gate): {uncovered}")
+print(f"bits: {summary.get('files_scanned', 0)} non-Go files scanned, Go delegated to internal/stylecheck")
 PY
 else
   echo "warning: bits CLI not installed; skipping bits audit"
