@@ -47,13 +47,14 @@ func (b *lockedBuffer) String() string {
 }
 
 type childProcess struct {
-	cmd      *exec.Cmd
-	logs     *lockedBuffer
-	stdout   *lockedBuffer
-	done     chan struct{}
-	stopOnce sync.Once
-	mu       sync.Mutex
-	waitErr  error
+	cmd       *exec.Cmd
+	logs      *lockedBuffer
+	stdout    *lockedBuffer
+	done      chan struct{}
+	stopOnce  sync.Once
+	mu        sync.Mutex
+	waitErr   error
+	startedAt time.Time
 }
 
 func TestMain(m *testing.M) {
@@ -186,6 +187,7 @@ func startProcess(t *testing.T, binary string, args ...string) *childProcess {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s %v: %v", binary, args, err)
 	}
+	p.startedAt = processStartTime(cmd)
 	go p.wait()
 	t.Cleanup(func() { assertProcessStopped(t, p) })
 	t.Cleanup(p.stop)
@@ -300,7 +302,7 @@ func assertProcessStopped(t *testing.T, p *childProcess) {
 		t.Errorf("child process did not exit\n%s", p.output())
 		return
 	}
-	if err := waitProcessGroupDead(p.cmd, 500*time.Millisecond); err != nil {
+	if err := waitProcessGroupDead(p.cmd, p.startedAt, 500*time.Millisecond); err != nil {
 		t.Errorf("leaked process group: %v", err)
 	}
 }

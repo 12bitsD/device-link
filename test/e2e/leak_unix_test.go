@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func waitProcessGroupDead(cmd *exec.Cmd, timeout time.Duration) error {
+func waitProcessGroupDead(cmd *exec.Cmd, _ time.Time, timeout time.Duration) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
 	}
